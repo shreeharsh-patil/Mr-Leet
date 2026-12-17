@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "Mr Leet — LeetCode Voice Mentor",
+  "version": "0.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3lbA4yPXtnobuUmAEBlNmBy9f68t2QB70tFaMBTFS/8rlP7QsWgbyizttZ8Uz8zSzJVf77UMVPsasaPprqQD4Db4xe0iyf2jWeNWvCDA1a4t7oxyTGE1EQwJgWqK34fHetgdmhrmNjK/4/M1nRqXQi9cI1BFTu7nVboMB2/q5EtG4iZ77WTAQ7kbs0XVPesKzAXIYsmxvn16xsThyiULyqbq2nn7eqfhcHYr0fOadrks3I4c5mgSgMa0LYNZJyqAbX8lX/AJf5P7Bq7F8cC+ADmDBTjZhUumkPo6J1nuINmPR1WORzBNHi7yNZoCln3UthcRf58WXsB4QIXPO8VxwwIDAQAB",
+  "description": "Floating voice coding mentor for LeetCode. Reads your code, tests, and problem statement without spoiling the answer.",
+  "permissions": [
+    "storage",
+    "offscreen",
+    "tabs",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://leetcode.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*.livekit.cloud/*",
+    "https://cloud-api.livekit.io/*",
+    "https://generativelanguage.googleapis.com/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Mr Leet — LeetCode Voice Mentor",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://leetcode.com/*"],
+      "js": ["page-bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://leetcode.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
