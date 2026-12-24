@@ -35,5 +35,6 @@ KMS
 # Local Ducky native host state/logs and generated host files
 .ducky-agent-state.json
 .ducky-agent.log
+.ducky-agent.lock
 native_host/com.ducky.agent.json
 native_host/ducky_host.bat

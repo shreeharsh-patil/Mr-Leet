@@ -44,6 +44,25 @@ def test_current_pid_is_alive_and_invalid_pid_is_false() -> None:
     assert not is_process_alive(-1)
 
 
+def test_reused_pid_is_not_treated_as_our_agent() -> None:
+    token = host.process_start_token(os.getpid())
+    assert token
+    assert host.is_our_agent({"pid": os.getpid(), "startToken": token})
+    # Same live PID, different start time: another program after a reboot.
+    assert not host.is_our_agent({"pid": os.getpid(), "startToken": "1"})
+    assert not host.is_our_agent({})
+
+
+def test_stop_agent_never_kills_a_reused_pid(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(host, "LOCK_FILE", tmp_path / "lock")
+    monkeypatch.setattr(host, "STATE_FILE", tmp_path / "state.json")
+    killed: list[int] = []
+    monkeypatch.setattr(host, "terminate_process", killed.append)
+    host.write_state({"pid": os.getpid(), "startToken": "1", "configHash": "x"})
+    assert host.stop_agent()["ok"] is True
+    assert killed == []
+
+
 def test_worker_health_detection_handles_transient_retry_and_failures() -> None:
     assert not is_worker_healthy("")
     assert not is_worker_healthy('{"message": "starting worker"}')

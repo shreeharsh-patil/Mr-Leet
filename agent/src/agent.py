@@ -3,7 +3,9 @@
 The web app streams the live editor (problem, code, cursor, test results) to the
 agent over LiveKit text streams, and the agent acts in the editor through LiveKit
 RPC (ghost-text line suggestions, line highlights, running tests, switching
-problems). All models run through LiveKit Inference.
+problems). STT/TTS run through LiveKit Inference; the LLM uses Cerebras Inference
+when ``CEREBRAS_API_KEY`` is set (or ``LLM_PROVIDER=cerebras``) and otherwise
+falls back to LiveKit Inference.
 """
 
 from __future__ import annotations
@@ -34,21 +36,25 @@ from livekit.agents import (
     function_tool,
     get_job_context,
     inference,
+    llm,
     room_io,
 )
 from livekit.plugins import ai_coustics
 
+from cerebras_llm import CerebrasLLM
 from problems import DEFAULT_PROBLEM_ID, PROBLEMS, MentorNotes, problem_catalog
 
 logger = logging.getLogger("ducky")
 
 load_dotenv(".env.local")
+load_dotenv(".env", override=False)
 
 # Topics the web app sends on. Keep in sync with web/hooks/useDuckyBridge.ts.
 TOPIC_EDITOR = "ducky.editor"
 TOPIC_EVENT = "ducky.event"
 
 MENTOR_LLM = os.getenv("MENTOR_LLM", "google/gemini-3.5-flash")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "")
 MENTOR_STT = os.getenv("MENTOR_STT", "deepgram/flux-general-multi")
 MENTOR_STT_LANGUAGE = os.getenv("MENTOR_STT_LANGUAGE", "multi")
 MENTOR_TTS = os.getenv("MENTOR_TTS", "fishaudio/s2.1-pro")
@@ -135,6 +141,7 @@ class EditorState:
         run = self.last_run
         return (
             bool(run)
+            and not run.get("stale")
             and not run.get("fatalError")
             and (run.get("total") or 0) > 0
             and run.get("passed") == run.get("total")
@@ -192,52 +199,70 @@ class EditorState:
                 stdout_note = f" (stdout: {f['stdout']})" if f.get("stdout") else ""
                 run_text += f"\n  input ({f.get('input')}) expected {f.get('expected')}, got {got}{stdout_note}"
 
+        if run and run.get("stale"):
+            run_text = f"(The code has changed since this run.) {run_text}"
+
+        difficulty_note = f", difficulty {self.difficulty}" if self.difficulty else ""
+        # Joined line by line rather than dedented: statements span several lines,
+        # and one unindented line would stop textwrap.dedent from doing anything.
+        header_lines = [
+            "[Live editor state, private context, not spoken by the student]"
+        ]
         if n is not None:
-            problem_title = self.title or n.title
-            problem_statement = self.statement or n.statement
-            difficulty_note = (
-                f", difficulty {self.difficulty}" if self.difficulty else ""
-            )
-            header = textwrap.dedent(
-                f"""\
-                [Live editor state, private context, not spoken by the student]
-                Problem: {problem_title} (id {n.id}{difficulty_note}). Language: {self.language}. Signature: {n.signature}
-                Statement: {problem_statement}
-                Private mentor notes, never read out verbatim:
-                  Key insight: {n.insight}
-                  Common pitfalls: {"; ".join(n.pitfalls)}
-                  Hint ladder: {" | ".join(n.hint_ladder)}
-                  Optimal: {n.optimal}
-                Student code, cursor on line {self.cursor_line}:
-                """
-            )
+            header_lines += [
+                f"Problem: {self.title or n.title} (id {n.id}{difficulty_note}). Language: {self.language}. Signature: {n.signature}",
+                f"Statement: {self.statement or n.statement}",
+                "Private mentor notes, never read out verbatim:",
+                f"  Key insight: {n.insight}",
+                f"  Common pitfalls: {'; '.join(n.pitfalls)}",
+                f"  Hint ladder: {' | '.join(n.hint_ladder)}",
+                f"  Optimal: {n.optimal}",
+            ]
         else:
             problem_title = self.title or self.problem_id.replace("-", " ").title()
             problem_statement = (
                 self.statement
                 or "(problem statement not captured yet; ask the student to describe it briefly)"
             )
-            difficulty_note = (
-                f", difficulty {self.difficulty}" if self.difficulty else ""
-            )
-            header = textwrap.dedent(
-                f"""\
-                [Live editor state, private context, not spoken by the student]
-                Problem: {problem_title} (id {self.problem_id}{difficulty_note}). Language: {self.language}.
-                Statement: {problem_statement}
-                Private mentor notes: No pre-written notes for this problem; analyze the problem statement and the student's code directly, following the hint ladder without spoiling the solution.
-                Student code, cursor on line {self.cursor_line}:
-                """
-            )
+            header_lines += [
+                f"Problem: {problem_title} (id {self.problem_id}{difficulty_note}). Language: {self.language}.",
+                f"Statement: {problem_statement}",
+                "Private mentor notes: No pre-written notes for this problem; analyze the problem statement and the student's code directly, following the hint ladder without spoiling the solution.",
+            ]
+        header_lines.append(f"Student code, cursor on line {self.cursor_line}:")
 
-        return header + f"{numbered}\n{run_text}"
+        return "\n".join([*header_lines, numbered, run_text])
+
+
+def build_mentor_llm() -> llm.LLM:
+    """Build the mentor LLM client from environment configuration."""
+    provider = os.getenv("LLM_PROVIDER", LLM_PROVIDER).strip().lower()
+    mentor_llm = os.getenv("MENTOR_LLM", MENTOR_LLM).strip()
+    cerebras_key = os.getenv("CEREBRAS_API_KEY", "").strip()
+    cerebras_model = os.getenv("CEREBRAS_MODEL", "").strip()
+
+    if provider == "livekit":
+        return inference.LLM(model=mentor_llm)
+    if provider == "cerebras":
+        return CerebrasLLM(model=cerebras_model or None)
+    if provider not in ("", "auto"):
+        raise ValueError(
+            f"Unsupported LLM_PROVIDER: {provider!r}. "
+            "Use 'cerebras', 'livekit', or leave unset for auto."
+        )
+
+    if mentor_llm.startswith("cerebras/"):
+        return CerebrasLLM(model=cerebras_model or mentor_llm)
+    if cerebras_key:
+        return CerebrasLLM(model=cerebras_model or None)
+    return inference.LLM(model=mentor_llm)
 
 
 class Mentor(Agent):
     def __init__(self, state: EditorState) -> None:
         super().__init__(
             instructions=INSTRUCTIONS,
-            llm=inference.LLM(model=MENTOR_LLM),
+            llm=build_mentor_llm(),
         )
         self.state = state
         # Set while a tool triggers a front-end action, so the matching event
@@ -259,9 +284,7 @@ class Mentor(Agent):
             return False
         deadline = self._expecting_tool_event_until.pop(kind, None)
         self.expecting_tool_event.discard(kind)
-        if deadline is not None and time.monotonic() > deadline:
-            return False
-        return True
+        return deadline is None or time.monotonic() <= deadline
 
     async def on_user_turn_completed(
         self, turn_ctx: ChatContext, new_message: ChatMessage
@@ -347,8 +370,7 @@ class Mentor(Agent):
     @function_tool
     async def run_tests(self, context: RunContext) -> str:
         """Run the test cases against the student's current code and get the results."""
-        self._expect_tool_event("tests_run", timeout_seconds_ttl := 30.0)
-        del timeout_seconds_ttl
+        self._expect_tool_event("tests_run", ttl_seconds=30.0)
         try:
             raw = await self._call_editor("ducky.runTests", {}, timeout=25.0)
         except Exception as e:
@@ -361,10 +383,10 @@ class Mentor(Agent):
             self._clear_expected_tool_event("tests_run")
             logger.warning("run_tests returned invalid JSON: %s", e)
             return "Tests ran, but the results could not be parsed. Ask the student what the output shows."
-        self.state.last_run = run
         if not run or not isinstance(run, dict):
             self._clear_expected_tool_event("tests_run")
             return "No results."
+        self.state.last_run = run
         if run.get("fatalError"):
             return f"The code could not run: {run['fatalError']}"
         if (run.get("total") or 0) > 0 and run.get("passed") == run.get("total"):
@@ -410,7 +432,9 @@ class Mentor(Agent):
         if title:
             self.state.title = title
         display_title = self.state.title or (
-            PROBLEMS[normalized_id].title if normalized_id in PROBLEMS else normalized_id
+            PROBLEMS[normalized_id].title
+            if normalized_id in PROBLEMS
+            else normalized_id
         )
         return f"Opened {display_title}. Ask them to read it and restate it in their own words."
 
@@ -524,6 +548,9 @@ async def ducky_agent(ctx: JobContext):
         except Exception:
             logger.warning("bad editor payload")
             return
+        if not isinstance(data, dict):
+            logger.warning("bad editor payload")
+            return
         state.user_identity = identity
         state.has_editor = True
         incoming_pid = str(data.get("problemId") or state.problem_id)
@@ -536,7 +563,7 @@ async def ducky_agent(ctx: JobContext):
             state.cursor_line = max(1, int(data.get("cursorLine") or 1))
         except (TypeError, ValueError):
             state.cursor_line = 1
-        if data.get("lastRun") is not None:
+        if isinstance(data.get("lastRun"), dict):
             state.last_run = data["lastRun"]
         if code_changed:
             state.mark_activity()
@@ -545,6 +572,10 @@ async def ducky_agent(ctx: JobContext):
         try:
             event = json.loads(await reader.read_all())
         except Exception:
+            logger.warning("bad event payload")
+            return
+        if not isinstance(event, dict):
+            logger.warning("bad event payload")
             return
         kind = event.get("type")
         state.user_identity = identity
@@ -553,7 +584,9 @@ async def ducky_agent(ctx: JobContext):
         if isinstance(kind, str) and mentor.consume_expected_tool_event(kind):
             # The agent asked for this action itself; its tool result already covers it.
             if kind == "tests_run":
-                state.last_run = event.get("run")
+                run = event.get("run")
+                if isinstance(run, dict):
+                    state.last_run = run
             elif kind == "problem_opened":
                 state.switch_problem(str(event.get("problemId") or state.problem_id))
                 state.apply_metadata(event)

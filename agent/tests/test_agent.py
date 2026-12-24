@@ -211,7 +211,9 @@ async def test_mentor_tools_sanitization_and_rpc_error_handling(monkeypatch) -> 
 
 
 @pytest.mark.asyncio
-async def test_leetcode_open_problem_and_invalid_run_json_do_not_leak_expected_events() -> None:
+async def test_leetcode_open_problem_and_invalid_run_json_do_not_leak_expected_events() -> (
+    None
+):
     state = EditorState(
         problem_id="two-sum",
         url="https://leetcode.com/problems/two-sum/",
@@ -239,6 +241,38 @@ async def test_leetcode_open_problem_and_invalid_run_json_do_not_leak_expected_e
     run_res = await mentor.run_tests(ctx)  # type: ignore[arg-type]
     assert "could not be parsed" in run_res.lower()
     assert "tests_run" not in mentor.expecting_tool_event
+
+
+def test_context_block_is_not_indented_by_multiline_statements() -> None:
+    state = EditorState(
+        problem_id="two-sum", statement="Given nums.\n\nReturn indices."
+    )
+    block = state.context_block()
+    assert "\nProblem: Two Sum" in block
+    assert "\nStudent code, cursor on line 1:" in block
+
+
+def test_stale_passing_run_no_longer_counts_as_solved() -> None:
+    state = EditorState(last_run={"passed": 2, "total": 2, "failures": []})
+    assert state.solved is True
+    state.last_run = {**state.last_run, "stale": True}
+    assert state.solved is False
+    assert "changed since this run" in state.context_block()
+
+
+@pytest.mark.asyncio
+async def test_run_tests_ignores_non_object_results() -> None:
+    previous = {"passed": 1, "total": 2, "failures": []}
+    state = EditorState(last_run=previous)
+    mentor = Mentor(state)
+
+    async def fake_call_editor(method: str, payload: dict, timeout: float = 8.0) -> str:
+        return "[1, 2]"
+
+    mentor._call_editor = fake_call_editor  # type: ignore[method-assign]
+    assert await mentor.run_tests(SimpleNamespace()) == "No results."  # type: ignore[arg-type]
+    assert state.last_run == previous
+    assert state.solved is False
 
 
 def test_expected_tool_event_expires_after_ttl() -> None:

@@ -148,6 +148,60 @@ def is_process_alive(pid: int | None) -> bool:
         return False
 
 
+def process_start_token(pid: int | None) -> str | None:
+    """Identify a process by its start time, so a reused PID isn't mistaken for it."""
+    if not pid or pid <= 0:
+        return None
+    if sys.platform == "win32":
+        process_query_limited_information = 0x1000
+        kernel32 = ctypes.windll.kernel32
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel32.OpenProcess(
+            process_query_limited_information, False, int(pid)
+        )
+        if not handle:
+            return None
+        handle = ctypes.c_void_p(handle)
+        try:
+            created, exited, kernel, user = (ctypes.c_ulonglong() for _ in range(4))
+            if not kernel32.GetProcessTimes(
+                handle,
+                ctypes.byref(created),
+                ctypes.byref(exited),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            ):
+                return None
+            return str(created.value)
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except OSError:
+        return None
+    return result.stdout.strip() or None
+
+
+def is_our_agent(state: dict[str, Any]) -> bool:
+    """True if the saved PID is alive and still the agent process we launched.
+
+    The state file outlives reboots, after which the PID can belong to any other
+    program: trusting it would report a dead agent as running, or kill a stranger.
+    """
+    pid = state.get("pid")
+    if not isinstance(pid, int) or not is_process_alive(pid):
+        return False
+    saved = state.get("startToken")
+    # State written before start tokens existed has nothing to compare against.
+    return saved is None or saved == process_start_token(pid)
+
+
 def terminate_process(pid: int | None) -> None:
     if not pid or pid <= 0:
         return
@@ -304,15 +358,15 @@ def ensure_agent(msg: dict[str, Any]) -> dict[str, Any]:
             )
             prev = read_state()
             prev_pid = prev.get("pid")
+            prev_is_ours = is_our_agent(prev)
             if (
-                isinstance(prev_pid, int)
-                and is_process_alive(prev_pid)
+                prev_is_ours
                 and prev.get("configHash") == cfg_hash
                 and is_worker_healthy(read_health_log())
             ):
                 return {"ok": True, "status": "already_running", "pid": prev_pid}
 
-            if isinstance(prev_pid, int) and is_process_alive(prev_pid):
+            if prev_is_ours:
                 terminate_process(prev_pid)
                 wait_for_exit(prev_pid, 2.0)
 
@@ -396,7 +450,13 @@ def ensure_agent(msg: dict[str, Any]) -> dict[str, Any]:
                     "error": f"{assistant_name} agent failed to register with LiveKit within 15s. {details}".strip(),
                 }
 
-            write_state({"pid": proc.pid, "configHash": cfg_hash})
+            write_state(
+                {
+                    "pid": proc.pid,
+                    "startToken": process_start_token(proc.pid),
+                    "configHash": cfg_hash,
+                }
+            )
             return {
                 "ok": True,
                 "status": "registered",
@@ -411,7 +471,7 @@ def stop_agent() -> dict[str, Any]:
         with _host_lock():
             prev = read_state()
             prev_pid = prev.get("pid")
-            if isinstance(prev_pid, int) and is_process_alive(prev_pid):
+            if is_our_agent(prev):
                 terminate_process(prev_pid)
                 wait_for_exit(prev_pid, 2.0)
             clear_state()
@@ -435,9 +495,7 @@ def main() -> None:
         pid = prev.get("pid")
         resp = {
             "ok": True,
-            "running": isinstance(pid, int)
-            and is_process_alive(pid)
-            and is_worker_healthy(read_health_log()),
+            "running": is_our_agent(prev) and is_worker_healthy(read_health_log()),
             "pid": pid,
         }
     else:
