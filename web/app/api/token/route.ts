@@ -5,6 +5,7 @@ import {
   RoomConfiguration,
   type VideoGrant,
 } from 'livekit-server-sdk';
+import { randomUUID } from 'node:crypto';
 
 type ConnectionDetails = {
   serverUrl: string;
@@ -23,18 +24,21 @@ export const revalidate = 0;
 
 function devCorsHeaders(req: Request): Headers {
   const origin = req.headers.get('origin') ?? '';
-  const allowOrigin =
+  const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
+  if (isAllowedOrigin(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type');
+  }
+  return headers;
+}
+
+/** Only the browser extension and local pages may read tokens from another origin. */
+function isAllowedOrigin(origin: string): boolean {
+  return (
     origin.startsWith('chrome-extension://') ||
-    origin.startsWith('http://localhost:') ||
-    origin.startsWith('http://127.0.0.1:')
-      ? origin
-      : '*';
-  return new Headers({
-    'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': allowOrigin,
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
-  });
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+  );
 }
 
 export async function OPTIONS(req: Request) {
@@ -47,9 +51,10 @@ export async function OPTIONS(req: Request) {
 export async function POST(req: Request) {
   // make an exception for the vercel preview environment
   if (process.env.NODE_ENV !== 'development' && process.env.IS_VERCEL_PREVIEW !== 'true') {
-    throw new Error(
+    console.error(
       'THIS API ROUTE IS INSECURE. DO NOT USE THIS ROUTE IN PRODUCTION WITHOUT AN AUTHENTICATION LAYER.'
     );
+    return new NextResponse('The token endpoint is disabled in production.', { status: 403 });
   }
 
   try {
@@ -64,15 +69,15 @@ export async function POST(req: Request) {
     }
 
     // Parse room config from request body.
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const roomConfig = body?.room_config
       ? RoomConfiguration.fromJson(body.room_config, { ignoreUnknownFields: true })
       : new RoomConfiguration();
 
     // Generate participant token
     const participantName = 'user';
-    const participantIdentity = `voice_assistant_user_${Math.floor(Math.random() * 10_000)}`;
-    const roomName = `voice_assistant_room_${Math.floor(Math.random() * 10_000)}`;
+    const participantIdentity = `voice_assistant_user_${randomUUID()}`;
+    const roomName = `voice_assistant_room_${randomUUID()}`;
 
     const participantToken = await createParticipantToken(
       { identity: participantIdentity, name: participantName },

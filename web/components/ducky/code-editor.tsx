@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
-import Editor, { type OnMount } from '@monaco-editor/react';
+import { useEffect, useRef, useState } from 'react';
+import { Editor, type OnMount } from '@monaco-editor/react';
+import { Spinner } from '@/components/ui/spinner';
 
 type MonacoEditor = Parameters<OnMount>[0];
 type Monaco = Parameters<OnMount>[1];
@@ -23,7 +24,8 @@ interface CodeEditorProps {
   onCursorLine: (line: number) => void;
   suggestion: Suggestion | null;
   highlight: Highlight | null;
-  onAcceptSuggestion: () => void;
+  /** Called after the suggested line has been inserted in the editor. */
+  onAcceptSuggestion: (suggestion: Suggestion) => void;
   onDismissSuggestion: () => void;
   dark: boolean;
 }
@@ -50,12 +52,20 @@ export function placeSuggestion(source: string, suggestion: Suggestion) {
   return { lineNumber: idx + 1, replaceBlank, text };
 }
 
-export function applySuggestion(source: string, suggestion: Suggestion) {
-  const lines = source.split('\n');
-  const { lineNumber, replaceBlank, text } = placeSuggestion(source, suggestion);
-  if (replaceBlank) lines[lineNumber - 1] = text;
-  else lines.splice(lineNumber, 0, text);
-  return { code: lines.join('\n'), cursorLine: replaceBlank ? lineNumber : lineNumber + 1 };
+/** Monaco's stock themes on the page's own background, so the editor doesn't sit in a grey box. */
+function defineThemes(monaco: Monaco) {
+  monaco.editor.defineTheme('ducky-light', {
+    base: 'vs',
+    inherit: true,
+    rules: [],
+    colors: { 'editor.background': '#ffffff' },
+  });
+  monaco.editor.defineTheme('ducky-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: [],
+    colors: { 'editor.background': '#0a0a0a' },
+  });
 }
 
 export function CodeEditor({
@@ -73,8 +83,32 @@ export function CodeEditor({
   const decorationsRef = useRef<string[]>([]);
   const zoneRef = useRef<string | null>(null);
   const hasSuggestionKey = useRef<{ set: (v: boolean) => void } | null>(null);
-  const callbacks = useRef({ onAcceptSuggestion, onDismissSuggestion });
-  callbacks.current = { onAcceptSuggestion, onDismissSuggestion };
+  const latest = useRef({ suggestion, onCursorLine, onAcceptSuggestion, onDismissSuggestion });
+  latest.current = { suggestion, onCursorLine, onAcceptSuggestion, onDismissSuggestion };
+  const [mounted, setMounted] = useState(false);
+
+  // Edits through Monaco rather than the value prop, so undo works and the cursor follows.
+  const acceptSuggestion = (editor: MonacoEditor, monaco: Monaco) => {
+    const { suggestion: accepted } = latest.current;
+    const model = editor.getModel();
+    if (!accepted || !model) return;
+    const { lineNumber, replaceBlank, text } = placeSuggestion(
+      model.getValue(monaco.editor.EndOfLinePreference.LF),
+      accepted
+    );
+    const endCol = model.getLineMaxColumn(lineNumber);
+    editor.pushUndoStop();
+    editor.executeEdits('ducky', [
+      {
+        range: new monaco.Range(lineNumber, replaceBlank ? 1 : endCol, lineNumber, endCol),
+        text: replaceBlank ? text : `\n${text}`,
+      },
+    ]);
+    editor.pushUndoStop();
+    const lastLine = lineNumber + text.split('\n').length - (replaceBlank ? 1 : 0);
+    editor.setPosition({ lineNumber: lastLine, column: model.getLineMaxColumn(lastLine) });
+    latest.current.onAcceptSuggestion(accepted);
+  };
 
   const handleMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
@@ -82,16 +116,17 @@ export function CodeEditor({
     hasSuggestionKey.current = editor.createContextKey<boolean>('duckyHasSuggestion', false);
     editor.addCommand(
       monaco.KeyCode.Tab,
-      () => callbacks.current.onAcceptSuggestion(),
+      () => acceptSuggestion(editor, monaco),
       'duckyHasSuggestion'
     );
     editor.addCommand(
       monaco.KeyCode.Escape,
-      () => callbacks.current.onDismissSuggestion(),
+      () => latest.current.onDismissSuggestion(),
       'duckyHasSuggestion'
     );
-    editor.onDidChangeCursorPosition((e) => onCursorLine(e.position.lineNumber));
-    editor.focus();
+    editor.onDidChangeCursorPosition((e) => latest.current.onCursorLine(e.position.lineNumber));
+    latest.current.onCursorLine(editor.getPosition()?.lineNumber ?? 1);
+    setMounted(true);
   };
 
   // Render the ghost line and the highlighted line.
@@ -122,7 +157,7 @@ export function CodeEditor({
         decorations.push({
           range: new monaco.Range(lineNumber, endCol, lineNumber, endCol),
           options: {
-            after: { content: ghost + '   ⇥ Tab', inlineClassName: 'ducky-ghost-text' },
+            after: { content: ghost + '   Tab', inlineClassName: 'ducky-ghost-text' },
             showIfCollapsed: true,
           },
         });
@@ -133,7 +168,7 @@ export function CodeEditor({
         node.textContent = text;
         const hint = document.createElement('span');
         hint.className = 'ducky-ghost-hint';
-        hint.textContent = '   ⇥ Tab to insert · Esc to dismiss';
+        hint.textContent = '   Tab to insert, Esc to dismiss';
         node.appendChild(hint);
         editor.changeViewZones((acc) => {
           zoneRef.current = acc.addZone({
@@ -154,9 +189,9 @@ export function CodeEditor({
           isWholeLine: true,
           className: 'ducky-highlight-line',
           glyphMarginClassName: 'ducky-highlight-glyph',
-          hoverMessage: highlight.note ? { value: `🦆 ${highlight.note}` } : undefined,
+          hoverMessage: highlight.note ? { value: highlight.note } : undefined,
           after: highlight.note
-            ? { content: `   🦆 ${highlight.note}`, inlineClassName: 'ducky-highlight-note' }
+            ? { content: `   ${highlight.note}`, inlineClassName: 'ducky-highlight-note' }
             : undefined,
         },
       });
@@ -165,24 +200,27 @@ export function CodeEditor({
 
     decorationsRef.current = editor.deltaDecorations(decorationsRef.current, decorations);
     hasSuggestionKey.current?.set(Boolean(suggestion));
-  }, [suggestion, highlight, value]);
+  }, [mounted, suggestion, highlight, value]);
 
   return (
     <Editor
       height="100%"
+      loading={<Spinner className="text-muted-foreground" />}
       defaultLanguage="javascript"
       value={value}
-      theme={dark ? 'vs-dark' : 'light'}
+      theme={dark ? 'ducky-dark' : 'ducky-light'}
+      beforeMount={defineThemes}
       onChange={(v) => onChange(v ?? '')}
       onMount={handleMount}
       options={{
-        fontSize: 15,
+        fontSize: 14,
         fontFamily: 'var(--font-commit-mono), ui-monospace, monospace',
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
         glyphMargin: true,
         tabSize: 2,
-        padding: { top: 16 },
+        padding: { top: 12 },
+        ariaLabel: 'Code editor',
         renderLineHighlight: 'line',
         automaticLayout: true,
       }}

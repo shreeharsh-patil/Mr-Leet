@@ -14,7 +14,8 @@ export default function Page() {
     <App
       tokenServerId={tokenServerId}
       tokenEndpoint={tokenEndpoint}
-      agentName={process.env.AGENT_NAME || 'ducky'}
+      // Unset means the bundled agent; explicitly blank means automatic dispatch.
+      agentName={process.env.AGENT_NAME ?? 'ducky'}
       isVideoInputSupported={!isHomepageAgent}
     />
   );

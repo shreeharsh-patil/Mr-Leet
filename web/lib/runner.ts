@@ -11,6 +11,8 @@ export interface TestResult {
 
 export interface RunSummary {
   problemId: string;
+  /** The exact code that was tested, to tell whether the result still applies. */
+  code: string;
   passed: number;
   total: number;
   results: TestResult[];
@@ -58,7 +60,7 @@ export function runTests(problem: Problem, code: string): Promise<RunSummary> {
     const blob = new Blob([WORKER_SOURCE], { type: 'application/javascript' });
     const url = URL.createObjectURL(blob);
     const worker = new Worker(url);
-    const base = { problemId: problem.id, total: problem.tests.length, ranAt: Date.now() };
+    const base = { problemId: problem.id, code, total: problem.tests.length, ranAt: Date.now() };
 
     const finish = (summary: RunSummary) => {
       clearTimeout(timer);

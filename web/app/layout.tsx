@@ -1,6 +1,8 @@
+import type { Metadata } from 'next';
 import { Public_Sans } from 'next/font/google';
 import localFont from 'next/font/local';
 import { ThemeProvider } from '@/components/app/theme-provider';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/shadcn/utils';
 import '@/styles/globals.css';
 
@@ -36,6 +38,11 @@ const commitMono = localFont({
   ],
 });
 
+export const metadata: Metadata = {
+  title: 'Ducky: voice coding mentor',
+  description: 'Practise coding interview problems with a voice mentor that can see your editor.',
+};
+
 interface RootLayoutProps {
   children: React.ReactNode;
 }
@@ -51,13 +58,6 @@ export default function RootLayout({ children }: RootLayoutProps) {
         'scroll-smooth font-sans antialiased'
       )}
     >
-      <head>
-        <title>Ducky · voice coding mentor</title>
-        <meta
-          name="description"
-          content="Practise coding problems with a voice mentor, built with LiveKit Agents"
-        />
-      </head>
       <body className="overflow-x-hidden">
         <ThemeProvider
           attribute="class"
@@ -65,7 +65,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
           enableSystem
           disableTransitionOnChange
         >
-          {children}
+          <TooltipProvider>{children}</TooltipProvider>
         </ThemeProvider>
       </body>
     </html>

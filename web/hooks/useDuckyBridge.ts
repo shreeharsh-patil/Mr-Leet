@@ -21,18 +21,34 @@ export interface CompactRun {
   total: number;
   fatalError?: string;
   failures: { input: string; expected: string; actual: string; error?: string }[];
+  /** The code was edited after this run, so it no longer describes what's in the editor. */
+  stale?: boolean;
 }
 
-export function compactRun(run: RunSummary | null): CompactRun | null {
+const MAX_CODE_CHARS = 8000;
+const MAX_FIELD_CHARS = 600;
+
+function clip(text: string, max = MAX_FIELD_CHARS) {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** Shrinks a run for the agent. RPC responses above 15 KB are rejected, so values are clipped. */
+export function compactRun(run: RunSummary | null, stale = false): CompactRun | null {
   if (!run) return null;
   return {
     passed: run.passed,
     total: run.total,
-    fatalError: run.fatalError,
+    fatalError: run.fatalError && clip(run.fatalError),
+    stale: stale || undefined,
     failures: run.results
       .filter((r) => !r.passed)
       .slice(0, 3)
-      .map(({ input, expected, actual, error }) => ({ input, expected, actual, error })),
+      .map(({ input, expected, actual, error }) => ({
+        input: clip(input),
+        expected: clip(expected),
+        actual: clip(actual),
+        error: error && clip(error),
+      })),
   };
 }
 
@@ -43,8 +59,6 @@ export interface DuckyHandlers {
   runTests: () => Promise<RunSummary>;
   openProblem: (problemId: string) => string | null;
 }
-
-const MAX_CODE_CHARS = 8000;
 
 function isConnected(room: Room) {
   return room.state === ConnectionState.Connected;
@@ -73,8 +87,6 @@ export function useDuckyBridge(
 ) {
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
-  const snapshotRef = useRef(snapshot);
-  snapshotRef.current = snapshot;
 
   // RPC methods the agent can call.
   useEffect(() => {
@@ -127,6 +139,9 @@ export function useDuckyBridge(
     ...snapshot,
     code: snapshot.code.slice(0, MAX_CODE_CHARS),
   });
+  const serializedRef = useRef(serialized);
+  serializedRef.current = serialized;
+
   useEffect(() => {
     if (!connected) return;
     const t = setTimeout(() => void send(room, TOPIC_EDITOR, JSON.parse(serialized)), 600);
@@ -136,7 +151,7 @@ export function useDuckyBridge(
   // Resend the full snapshot as soon as the agent joins, so it never starts blind.
   useEffect(() => {
     if (connected && agentConnected) {
-      void send(room, TOPIC_EDITOR, snapshotRef.current);
+      void send(room, TOPIC_EDITOR, JSON.parse(serializedRef.current));
     }
   }, [room, connected, agentConnected]);
 }

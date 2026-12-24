@@ -1,15 +1,22 @@
 'use client';
 
 import { useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { TokenSource } from 'livekit-client';
 import { useSession } from '@livekit/components-react';
 import { WarningIcon } from '@phosphor-icons/react/dist/ssr';
 import { AgentSessionProvider } from '@/components/agents-ui/agent-session-provider';
 import { StartAudioButton } from '@/components/agents-ui/start-audio-button';
-import { DuckyApp } from '@/components/ducky/ducky-app';
 import { Toaster } from '@/components/ui/sonner';
 import { useAgentErrors } from '@/hooks/useAgentErrors';
 import { useDebugMode } from '@/hooks/useDebug';
+
+// Saved code, viewport size and Monaco only exist in the browser. Rendering on the server
+// would flash the starter code and the desktop layout before correcting itself.
+const DuckyApp = dynamic(() => import('@/components/ducky/ducky-app').then((mod) => mod.DuckyApp), {
+  ssr: false,
+  loading: () => <div className="h-svh" />,
+});
 
 const IN_DEVELOPMENT = process.env.NODE_ENV !== 'production';
 
