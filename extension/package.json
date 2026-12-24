@@ -10,16 +10,22 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "cn": "^0.5.2",
     "livekit-client": "^2.22.2",
     "lucide-react": "^0.555.0",
+    "radix-ui": "^1.9.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
     "@types/chrome": "^0.1.33",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "esbuild": "^0.25.0",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.5.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0"
   }

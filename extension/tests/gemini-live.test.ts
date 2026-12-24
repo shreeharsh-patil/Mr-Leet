@@ -320,4 +320,30 @@ describe('GeminiLiveSession', () => {
 
     await session.stop();
   });
+
+  it('resumes nudging once a solved run is out of date', async () => {
+    vi.useFakeTimers();
+    const session = new GeminiLiveSession('AIzaValidKey1234', null, DEFAULT_SETTINGS, {
+      onStatePatch: vi.fn(),
+      onMessage: vi.fn(),
+      onRpc: vi.fn(async () => 'ok'),
+      onUnexpectedClose: vi.fn(),
+    });
+    const startPromise = session.start({
+      problemId: 'two-sum',
+      title: '1. Two Sum',
+      code: 'function twoSum() {}',
+      cursorLine: 1,
+      lastRun: { passed: 3, total: 3, status: 'Accepted', failures: [], stale: true },
+    });
+    await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    const ws = FakeWebSocket.instances[0];
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen?.();
+    ws.onmessage?.({ data: JSON.stringify({ setupComplete: {} }) });
+    await startPromise;
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(ws.sent.at(-1)).toContain('System nudge');
+    await session.stop();
+  });
 });

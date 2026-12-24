@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import esbuild from 'esbuild';
+import { uiCssPlugin } from './css.mjs';
 
 const root = path.resolve(import.meta.dirname);
 const distDir = path.join(root, 'dist');
@@ -158,6 +159,7 @@ function generateIcons() {
 const common = {
   bundle: true,
   sourcemap: true,
+  jsx: 'automatic',
   target: ['chrome120'],
   logLevel: 'info',
   define: {
@@ -176,6 +178,7 @@ const builds = [
     ...common,
     entryPoints: [path.join(root, 'src/content/index.tsx')],
     outfile: path.join(distDir, 'content.js'),
+    plugins: [uiCssPlugin(distDir)],
     format: 'iife',
   },
   {
@@ -210,7 +213,7 @@ const builds = [
   },
   {
     ...common,
-    entryPoints: [path.join(root, 'src/pages/popup.ts')],
+    entryPoints: [path.join(root, 'src/pages/popup.tsx')],
     outfile: path.join(distDir, 'popup.js'),
     format: 'esm',
   },

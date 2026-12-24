@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { parseLeetCodeSlug } from '../shared/leetcode-parser';
 import {
@@ -23,13 +23,15 @@ import {
   type Suggestion,
 } from '../shared/types';
 import { FloatingWidget } from './FloatingWidget';
-import { WIDGET_CSS } from './styles';
+import { usePageTheme } from './use-page-theme';
+import widgetCss from 'virtual:ui.css';
 
 function postToPage(msg: ContentToPageMessage) {
   window.postMessage(msg, '*');
 }
 
 function DuckyContentRoot() {
+  const dark = usePageTheme();
   const [visible, setVisible] = useState(() => Boolean(parseLeetCodeSlug(window.location.pathname)));
   const [expanded, setExpanded] = useState(false);
   const [session, setSession] = useState<SessionViewState>(INITIAL_SESSION_STATE);
@@ -335,6 +337,7 @@ function DuckyContentRoot() {
       snapshot={snapshot}
       suggestion={suggestion}
       highlight={highlight}
+      dark={dark}
       expanded={expanded}
       contextInvalidated={contextInvalidated}
       onExpandedChange={setExpanded}
@@ -373,7 +376,7 @@ function mountWidget() {
   const shadow = host.attachShadow({ mode: 'open' });
 
   const style = document.createElement('style');
-  style.textContent = WIDGET_CSS;
+  style.textContent = `:host { all: initial; }\n${widgetCss}`;
   shadow.appendChild(style);
 
   const container = document.createElement('div');

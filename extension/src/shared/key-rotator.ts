@@ -44,13 +44,13 @@ export function maskApiKey(key: string): string {
 }
 
 export function isRateLimitOrQuotaError(message: string): boolean {
-  return /429|resource_exhausted|quota|rate[\s_-]?limit|too many requests|exhausted/i.test(
+  return /\b429\b|resource_exhausted|quota|rate[\s_-]?limit|too many requests|exhausted/i.test(
     message
   );
 }
 
 export function isInvalidKeyError(message: string): boolean {
-  return /api[\s_-]?key.*(not valid|invalid|expired)|invalid[\s_-]?api[\s_-]?key|api_key_invalid|permission_denied|unauthorized|401|403/i.test(
+  return /api[\s_-]?key.*(not valid|invalid|expired)|invalid[\s_-]?api[\s_-]?key|api_key_invalid|permission_denied|unauthorized|\b401\b|\b403\b/i.test(
     message
   );
 }

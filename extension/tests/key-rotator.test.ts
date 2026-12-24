@@ -77,6 +77,11 @@ describe('GeminiKeyRotator', () => {
     expect(isInvalidKeyError('API_KEY_INVALID')).toBe(true);
     expect(isInvalidKeyError('API key expired. Please renew the API key.')).toBe(true);
   });
+
+  it('does not mistake digits inside other numbers for status codes', () => {
+    expect(isRateLimitOrQuotaError('request 14290 failed')).toBe(false);
+    expect(isInvalidKeyError('trace 940312')).toBe(false);
+  });
 });
 
 describe('downsampleFloatTo16kPcm', () => {

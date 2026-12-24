@@ -126,34 +126,31 @@ declare global {
     style.id = 'ducky-monaco-styles';
     style.textContent = `
       .ducky-highlight-line {
-        background: rgba(245, 183, 0, 0.14) !important;
+        background: rgba(217, 119, 6, 0.12) !important;
       }
       .ducky-highlight-glyph {
-        background: radial-gradient(circle, #f5b700 42%, transparent 48%);
+        border-left: 3px solid #d97706;
+        margin-left: 6px;
       }
       .ducky-highlight-note {
-        color: #f5b700 !important;
-        font-style: italic;
-        opacity: 0.92;
+        color: #d97706 !important;
       }
       .ducky-ghost-line {
-        background: rgba(245, 183, 0, 0.08) !important;
+        background: rgba(127, 127, 127, 0.1) !important;
       }
       .ducky-ghost-text {
-        color: rgba(245, 183, 0, 0.72) !important;
-        font-style: italic;
+        color: rgba(127, 127, 127, 0.95) !important;
       }
       .ducky-ghost-zone {
-        color: rgba(245, 183, 0, 0.8);
-        font-style: italic;
+        color: rgba(127, 127, 127, 0.95);
+        background: rgba(127, 127, 127, 0.1);
         white-space: pre;
         pointer-events: none;
         padding-left: 2px;
       }
       .ducky-ghost-hint {
-        color: rgba(161, 161, 170, 0.78);
+        color: rgba(127, 127, 127, 0.75);
         font-size: 11px;
-        font-style: normal;
       }
     `;
     document.head.appendChild(style);
@@ -394,7 +391,7 @@ declare global {
         nextDecorations.push({
           range: new monaco.Range(lineNumber, endCol, lineNumber, endCol),
           options: {
-            after: { content: `${ghost}   ⇥ Tab`, inlineClassName: 'ducky-ghost-text' },
+            after: { content: `${ghost}   Tab`, inlineClassName: 'ducky-ghost-text' },
             showIfCollapsed: true,
           },
         });
@@ -405,7 +402,7 @@ declare global {
         node.textContent = text;
         const hint = document.createElement('span');
         hint.className = 'ducky-ghost-hint';
-        hint.textContent = '   ⇥ Tab to insert · Esc to dismiss';
+        hint.textContent = '   Tab to insert, Esc to dismiss';
         node.appendChild(hint);
         editor.changeViewZones((acc) => {
           viewZoneId = acc.addZone({
@@ -426,9 +423,9 @@ declare global {
           isWholeLine: true,
           className: 'ducky-highlight-line',
           glyphMarginClassName: 'ducky-highlight-glyph',
-          hoverMessage: currentHighlight.note ? { value: `🕶️ ${currentHighlight.note}` } : undefined,
+          hoverMessage: currentHighlight.note ? { value: `${currentHighlight.note}` } : undefined,
           after: currentHighlight.note
-            ? { content: `   🕶️ ${currentHighlight.note}`, inlineClassName: 'ducky-highlight-note' }
+            ? { content: `   ${currentHighlight.note}`, inlineClassName: 'ducky-highlight-note' }
             : undefined,
         },
       });
@@ -475,13 +472,13 @@ declare global {
       ? new monaco.Range(lineNumber, 1, lineNumber, maxCol)
       : new monaco.Range(lineNumber, maxCol, lineNumber, maxCol);
 
+    // Clear first: the edit fires a content change that would redraw the ghost line.
+    const acceptedCode = currentSuggestion.code;
+    currentSuggestion = null;
     editor.executeEdits('ducky', [{ range, text: replaceBlank ? text : `\n${text}` }]);
     const newLine = replaceBlank ? lineNumber : lineNumber + 1;
     editor.setPosition({ lineNumber: newLine, column: text.length + 1 });
     editor.focus();
-
-    const acceptedCode = currentSuggestion.code;
-    currentSuggestion = null;
     renderDecorations();
     postToContent({
       source: PAGE_BRIDGE_SOURCE,
@@ -547,8 +544,10 @@ declare global {
 
     editorDisposables.push(
       editor.onDidChangeModelContent(() => {
-        if (currentHighlight) currentHighlight = null;
-        if (currentSuggestion) renderDecorations();
+        const hadHighlight = currentHighlight !== null;
+        currentHighlight = null;
+        if (hadHighlight || currentSuggestion) renderDecorations();
+        if (lastRun && !lastRun.stale) lastRun = { ...lastRun, stale: true };
         scheduleSnapshot();
       }),
       editor.onDidChangeCursorPosition(() => {

@@ -66,6 +66,8 @@ function formatEditorContext(snapshot: EditorSnapshot): string {
     }
   }
 
+  if (run?.stale) runText = `(The code has changed since this run.) ${runText}`;
+
   return [
     '[Live LeetCode editor state]',
     `Problem: ${snapshot.title || snapshot.problemId} (slug: ${snapshot.problemId}, difficulty: ${snapshot.difficulty ?? 'unknown'}). Language: ${snapshot.language ?? 'unknown'}.`,
@@ -177,7 +179,8 @@ export class GeminiLiveSession {
   private lastSpeechAt = 0;
   private nudgedSinceActivity = false;
   private nudgesThisProblem = 0;
-  private expectToolRun = false;
+  /** Until when a tests_run event counts as the echo of our own run_tests call. */
+  private expectToolRunUntil = 0;
   private cancelledToolIds = new Set<string>();
   private wsMessageQueue: Promise<void> = Promise.resolve();
   private pendingBlobReads = 0;
@@ -339,10 +342,9 @@ export class GeminiLiveSession {
       if (this.snapshot) {
         this.lastSentContextKey = this.contextKey(this.snapshot);
       }
-      if (this.expectToolRun) {
-        this.expectToolRun = false;
-        return;
-      }
+      const isOwnRun = Date.now() < this.expectToolRunUntil;
+      this.expectToolRunUntil = 0;
+      if (isOwnRun) return;
       this.callbacks.onStatePatch({ agentState: 'thinking' });
       const ctx = this.snapshot ? `\n\n${formatEditorContext(this.snapshot)}` : '';
       this.sendJson({
@@ -477,12 +479,7 @@ export class GeminiLiveSession {
         const bytes = new Uint8Array(msg.buffer);
         this.sendJson({
           realtimeInput: {
-            mediaChunks: [
-              {
-                mimeType: 'audio/pcm;rate=16000',
-                data: bytesToBase64(bytes),
-              },
-            ],
+            audio: { mimeType: 'audio/pcm;rate=16000', data: bytesToBase64(bytes) },
           },
         });
       };
@@ -546,7 +543,7 @@ export class GeminiLiveSession {
           const silent = new Uint8Array(640);
           this.sendJson({
             realtimeInput: {
-              mediaChunks: [{ mimeType: 'audio/pcm;rate=16000', data: bytesToBase64(silent) }],
+              audio: { mimeType: 'audio/pcm;rate=16000', data: bytesToBase64(silent) },
             },
           });
         }
@@ -557,7 +554,7 @@ export class GeminiLiveSession {
       this.idleTimer = window.setInterval(() => {
         const run = this.snapshot?.lastRun;
         const isSolved = Boolean(
-          run && !run.fatalError && (run.total ?? 0) > 0 && run.passed === run.total
+          run && !run.stale && !run.fatalError && (run.total ?? 0) > 0 && run.passed === run.total
         );
         if (
           !this.setupDone ||
@@ -995,13 +992,13 @@ export class GeminiLiveSession {
             note: String(args.note ?? ''),
           });
         } else if (call.name === 'run_tests') {
-          this.expectToolRun = true;
+          this.expectToolRunUntil = Date.now() + 30_000;
           result = await this.callbacks.onRpc('ducky.runTests', {});
         } else {
           result = `Unknown tool: ${call.name}`;
         }
       } catch (err) {
-        this.expectToolRun = false;
+        this.expectToolRunUntil = 0;
         result = err instanceof Error ? err.message : String(err);
       }
       if (!this.cancelledToolIds.delete(call.id)) {

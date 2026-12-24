@@ -182,6 +182,14 @@ async function openMicSetupWindow() {
   });
 }
 
+async function isTabActive(tabId: number): Promise<boolean> {
+  try {
+    return (await chrome.tabs.get(tabId)).active;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveActiveLeetCodeTabId(): Promise<number | null> {
   if (activeLeetCodeTabId != null) {
     try {
@@ -382,7 +390,9 @@ function scheduleLeetCodeCleanupCheck() {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  if (tabId === activeLeetCodeTabId || latestState.connected || latestState.connecting) {
+  const wasActive = tabId === activeLeetCodeTabId;
+  if (wasActive) activeLeetCodeTabId = null;
+  if (wasActive || latestState.connected || latestState.connecting) {
     scheduleLeetCodeCleanupCheck();
   }
 });
@@ -420,8 +430,11 @@ chrome.runtime.onStartup.addListener(() => {
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === 'ducky-ui') {
-    if (port.sender?.tab?.id != null) {
-      activeLeetCodeTabId = port.sender.tab.id;
+    // Every open tab reconnects when the worker restarts; only the visible one may
+    // become the tab the mentor reads from.
+    const portTab = port.sender?.tab;
+    if (portTab?.id != null && (activeLeetCodeTabId == null || portTab.active)) {
+      activeLeetCodeTabId = portTab.id;
     }
     if (cleanupTimer) {
       clearTimeout(cleanupTimer);
@@ -439,10 +452,7 @@ chrome.runtime.onConnect.addListener((port) => {
       uiPorts.delete(port);
     });
     port.onMessage.addListener((msg: ExtensionRuntimeMessage) => {
-      if (port.sender?.tab?.id != null) {
-        activeLeetCodeTabId = port.sender.tab.id;
-      }
-      void handleUiMessage(msg);
+      void handlePortMessage(portTab?.id, msg);
     });
   } else if (port.name === 'ducky-offscreen') {
     offscreenPort = port;
@@ -542,6 +552,8 @@ async function handleSettingsUpdated(msg: Extract<ExtensionRuntimeMessage, { typ
 
   if (msg.stopIfUnconfigured && !configured && isActive && hasOffscreen) {
     sessionGeneration += 1;
+    // The superseded startSessionFlow no longer owns this flag and won't clear it.
+    startingFlow = false;
     pendingStartAfterMic = false;
     await sendToOffscreen({ type: 'STOP_SESSION' }).catch(() => {});
     return;
@@ -556,6 +568,15 @@ async function handleSettingsUpdated(msg: Extract<ExtensionRuntimeMessage, { typ
       await startSessionFlow(latestSnapshot ?? undefined, true);
     }
   }
+}
+
+async function handlePortMessage(tabId: number | undefined, msg: ExtensionRuntimeMessage) {
+  if (tabId != null && tabId !== activeLeetCodeTabId) {
+    const isPassive = msg.type === 'EDITOR_SNAPSHOT' || msg.type === 'DUCKY_EVENT';
+    if (isPassive && activeLeetCodeTabId != null && !(await isTabActive(tabId))) return;
+    activeLeetCodeTabId = tabId;
+  }
+  await handleUiMessage(msg);
 }
 
 async function handleUiMessage(msg: ExtensionRuntimeMessage) {
@@ -602,7 +623,11 @@ async function handleUiMessage(msg: ExtensionRuntimeMessage) {
 
 chrome.runtime.onMessage.addListener(
   (msg: ExtensionRuntimeMessage, sender, sendResponse): boolean | undefined => {
-    if (sender.tab?.id != null && sender.tab.url?.startsWith('https://leetcode.com')) {
+    if (
+      sender.tab?.id != null &&
+      sender.tab.url?.startsWith('https://leetcode.com') &&
+      (activeLeetCodeTabId == null || sender.tab.active)
+    ) {
       activeLeetCodeTabId = sender.tab.id;
     }
 

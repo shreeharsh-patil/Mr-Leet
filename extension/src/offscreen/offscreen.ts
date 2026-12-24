@@ -595,7 +595,8 @@ async function cleanupRoom() {
 async function connectLiveKitRoom(
   settings: ExtensionSettings,
   keyInfo: SessionViewState['activeKeyInfo'] = null,
-  epoch = sessionEpoch
+  epoch = sessionEpoch,
+  startMuted = false
 ) {
   // Ensure native python agent is launched if using self-contained LiveKit API keys in hybrid mode
   if (
@@ -725,7 +726,7 @@ async function connectLiveKitRoom(
     return;
   }
   await nextRoom.startAudio().catch(() => {});
-  await nextRoom.localParticipant.setMicrophoneEnabled(true);
+  await nextRoom.localParticipant.setMicrophoneEnabled(!startMuted);
   if (epoch !== sessionEpoch) {
     if (room === nextRoom) room = null;
     await nextRoom.disconnect().catch(() => {});
@@ -735,7 +736,7 @@ async function connectLiveKitRoom(
   updateState({
     connected: true,
     connecting: false,
-    micMuted: false,
+    micMuted: startMuted,
     micPermission: 'granted',
     activeKeyInfo: keyInfo,
   });
@@ -757,6 +758,10 @@ async function connectNextRotatorTarget(
   if (!rotator) {
     throw new Error('Provider rotator is not initialized.');
   }
+
+  // Tearing down the old provider resets micMuted. Someone who muted themselves must
+  // stay muted when we silently switch keys underneath them.
+  const startMuted = isRotation && state.micMuted;
 
   let attempts = 0;
   const maxAttempts = Math.max(1, rotator.totalSlots);
@@ -848,6 +853,7 @@ async function connectNextRotatorTarget(
           }
         );
         geminiSession = session;
+        if (startMuted) session.setMicMuted(true);
         await session.start(latestSnapshot ?? undefined, isRotation);
         if (epoch !== sessionEpoch) {
           if (geminiSession === session) geminiSession = null;
@@ -858,7 +864,7 @@ async function connectNextRotatorTarget(
         return;
       }
 
-      await connectLiveKitRoom(settings, info, epoch);
+      await connectLiveKitRoom(settings, info, epoch, startMuted);
       if (epoch !== sessionEpoch) return;
       return;
     } catch (err) {
@@ -1028,7 +1034,7 @@ async function handleRuntimeMessage(msg: ExtensionRuntimeMessage) {
         rotationInFlight = true;
         const epoch = sessionEpoch;
         try {
-          await connectNextRotatorTarget(cachedSettings, true, true, epoch, reason);
+          await connectNextRotatorTarget(cachedSettings, true, true, epoch);
         } catch (err) {
           if (epoch !== sessionEpoch) return;
           await cleanupRoom();
@@ -1083,7 +1089,11 @@ async function handleRuntimeMessage(msg: ExtensionRuntimeMessage) {
 }
 
 chrome.runtime.onMessage.addListener(
-  (msg: ExtensionRuntimeMessage | { type: 'CHECK_MIC_PERMISSION' }, _sender, sendResponse) => {
+  (msg: ExtensionRuntimeMessage | { type: 'CHECK_MIC_PERMISSION' }, sender, sendResponse) => {
+    // Content scripts broadcast to every extension page when their port is down. The
+    // background worker relays those here, so acting on the original too would run
+    // everything twice (a mic toggle would cancel itself out).
+    if (sender.tab) return false;
     if (msg.type === 'CHECK_MIC_PERMISSION') {
       void queryMicPermission().then((permission) => {
         state = { ...state, micPermission: permission };

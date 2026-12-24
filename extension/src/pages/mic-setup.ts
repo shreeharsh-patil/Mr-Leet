@@ -3,7 +3,6 @@ import { DEFAULT_ASSISTANT_NAME } from '../shared/types';
 
 const btn = document.getElementById('grant-btn') as HTMLButtonElement | null;
 const statusEl = document.getElementById('status');
-const headingEl = document.querySelector('h1');
 const descEl = document.querySelector('p');
 
 let mentorName = DEFAULT_ASSISTANT_NAME;
@@ -11,26 +10,24 @@ let mentorName = DEFAULT_ASSISTANT_NAME;
 function setStatus(text: string, isError = false) {
   if (!statusEl) return;
   statusEl.textContent = text;
-  statusEl.className = isError ? 'status error' : 'status';
+  statusEl.dataset.error = String(isError);
 }
 
 async function applyMentorName() {
   const settings = await loadExtensionSettings();
   mentorName = settings.assistantName?.trim() || DEFAULT_ASSISTANT_NAME;
-  document.title = `${mentorName} — Microphone Setup`;
-  if (headingEl) headingEl.textContent = `Enable Microphone for ${mentorName}`;
   if (descEl) {
-    descEl.textContent = `Allow microphone access once so ${mentorName} can talk with you while you solve LeetCode problems.`;
+    descEl.textContent = `${mentorName} needs your microphone to talk with you while you work on a problem.`;
   }
 }
 
 async function requestMic() {
   if (btn) btn.disabled = true;
-  setStatus('Waiting for browser permission prompt…');
+  setStatus('Waiting for the browser prompt…');
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     for (const track of stream.getTracks()) track.stop();
-    setStatus(`Microphone allowed! Connecting ${mentorName}…`);
+    setStatus(`Microphone allowed. Connecting ${mentorName}…`);
     await chrome.runtime.sendMessage({ type: 'MIC_PERMISSION_GRANTED' });
     window.setTimeout(() => window.close(), 350);
   } catch (err) {
@@ -42,10 +39,10 @@ async function requestMic() {
       // Ignore Permissions API errors.
     }
     const msg = blockedInSettings
-      ? 'Microphone is blocked in browser settings. Click the lock/mic icon in the address bar (or open chrome://settings/content/microphone) to allow it, then click Allow Microphone.'
+      ? 'The microphone is blocked for this extension. Allow it from the icon in the address bar or in chrome://settings/content/microphone, then try again.'
       : err instanceof Error
         ? err.message
-        : 'Microphone permission was dismissed. Click Allow Microphone to try again.';
+        : 'The request was dismissed. Try again when you are ready.';
     setStatus(msg, true);
     if (btn) btn.disabled = false;
   }
@@ -54,6 +51,11 @@ async function requestMic() {
 btn?.addEventListener('click', () => {
   void requestMic();
 });
+
+document.documentElement.classList.toggle(
+  'dark',
+  window.matchMedia('(prefers-color-scheme: dark)').matches
+);
 
 // Load mentor name then prompt immediately so the user gets the browser prompt in 1 step.
 void applyMentorName().finally(() => {

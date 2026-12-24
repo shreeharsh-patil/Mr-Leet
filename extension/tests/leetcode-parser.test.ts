@@ -169,3 +169,20 @@ describe('parseLeetCodeRunResult', () => {
     });
   });
 });
+
+describe('run result size', () => {
+  it('clips huge values so the result fits in one RPC response', () => {
+    const big = 'x'.repeat(50_000);
+    const run = parseLeetCodeRunResult({
+      state: 'SUCCESS',
+      status_msg: 'Wrong Answer',
+      total_correct: 1,
+      total_testcases: 2,
+      last_testcase: big,
+      expected_output: big,
+      code_output: big,
+    });
+    expect(run?.failures).toHaveLength(1);
+    expect(JSON.stringify(run).length).toBeLessThan(15_000);
+  });
+});

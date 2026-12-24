@@ -128,6 +128,28 @@ export function normalizeLanguageName(raw: string | undefined | null): string {
   return aliases[cleaned] ?? cleaned;
 }
 
+const MAX_FIELD_CHARS = 600;
+const MAX_ERROR_CHARS = 1500;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+/** Run results travel over LiveKit RPC, which rejects payloads above 15 KB. */
+function clipRun(run: CompactRun): CompactRun {
+  return {
+    ...run,
+    fatalError: run.fatalError && clip(run.fatalError, MAX_ERROR_CHARS),
+    failures: run.failures.map((f) => ({
+      input: clip(f.input, MAX_FIELD_CHARS),
+      expected: clip(f.expected, MAX_FIELD_CHARS),
+      actual: clip(f.actual, MAX_FIELD_CHARS),
+      error: f.error && clip(f.error, MAX_ERROR_CHARS),
+      stdout: f.stdout && clip(f.stdout, MAX_FIELD_CHARS),
+    })),
+  };
+}
+
 function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.map((item) => (item == null ? '' : String(item)));
@@ -141,6 +163,11 @@ export function parseLeetCodeRunResult(
   payload: unknown,
   inputCases: string[] = []
 ): CompactRun | null {
+  const run = readRunResult(payload, inputCases);
+  return run && clipRun(run);
+}
+
+function readRunResult(payload: unknown, inputCases: string[]): CompactRun | null {
   if (!payload || typeof payload !== 'object') return null;
   const p = payload as Record<string, unknown>;
   if (p.state !== 'SUCCESS') return null;

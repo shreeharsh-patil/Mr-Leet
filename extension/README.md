@@ -8,7 +8,7 @@ Floating voice coding mentor for `leetcode.com`, supporting **Gemini Live API (w
 - **Customizable Mentor Name**: Defaults to **Mr Leet**, editable anytime in Settings.
 - **LiveKit Agents Mode (Optional)**: Or choose **LiveKit API Keys** to auto-launch the local Python agent via `../agent/native_host/host.py`, or connect via a token endpoint / Sandbox ID.
 - **Automatic Start on LeetCode**: Once configured, Mr Leet connects automatically whenever you open any `https://leetcode.com/problems/*` page and disconnects when all problem tabs are closed.
-- **Floating Animated Mascot**: Draggable golden sunglasses mascot pill (`Mr Leet ›`) with live speaking equalizer, listening ripples, and rising thinking bubbles.
+- **Floating Panel**: Draggable launcher and panel showing session state, transcript, latest test run, and suggested lines. Follows LeetCode's light or dark theme.
 - **Any Problem & Language**: Reads the active LeetCode problem title, difficulty, statement, programming language, Monaco editor code, cursor line, and Run/Submit test results in real time.
 
 ## Setup
@@ -24,9 +24,10 @@ Floating voice coding mentor for `leetcode.com`, supporting **Gemini Live API (w
 2. Load the unpacked extension in `chrome://extensions` or `edge://extensions`:
    - Enable **Developer mode**
    - Click **Load unpacked** and select `extension/dist`
-3. Click the **Mr Leet** icon in your toolbar (or click **Mr Leet ›** on LeetCode → gear icon):
-   - **For Gemini Live API (Recommended browser-only)**: select **Gemini Live API (Direct + Key Rotator)**, paste one or more Gemini API keys (comma- or line-separated), pick **Round-Robin** or **Failover on 429**, click **Save & Enable Auto-Start**, and click **Allow Mic** once.
-   - **For LiveKit**: run `powershell -ExecutionPolicy Bypass -File .\native_host\install.ps1` inside `../agent`, select **LiveKit API Keys (Self-Contained)**, and paste your LiveKit URL, API Key, and API Secret.
+3. Click the **Mr Leet** icon in your toolbar (or open the panel on LeetCode and click the gear icon):
+   - **Gemini (browser only)**: choose **Gemini**, paste one or more API keys (one per line), pick a key order, click **Save**, and allow the microphone once.
+   - **LiveKit**: run `powershell -ExecutionPolicy Bypass -File .\native_host\install.ps1` inside `../agent`, choose **LiveKit**, and enter your LiveKit URL, API key, and API secret.
+   - **Both** switches between Gemini keys and LiveKit. **Other** covers a token endpoint, a LiveKit token server ID, or a room URL and token.
 
 ## Scripts
 
@@ -34,3 +35,7 @@ Floating voice coding mentor for `leetcode.com`, supporting **Gemini Live API (w
 - `pnpm watch` — rebuild automatically on source changes
 - `pnpm typecheck` — run `tsc --noEmit`
 - `pnpm test` — run Vitest unit tests
+
+## UI
+
+The widget, popup, and microphone page share the shadcn/ui components in `src/components/ui` and the tokens in `src/styles/ui.css`. `css.mjs` compiles Tailwind and adapts the output for the widget's shadow root. Add components with `pnpm dlx shadcn@latest add <name>`; ones that render in a portal (dialog, select, tooltip) need a container inside the shadow root.

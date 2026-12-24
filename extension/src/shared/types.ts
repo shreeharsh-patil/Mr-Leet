@@ -27,6 +27,8 @@ export interface CompactRun {
   status?: string;
   fatalError?: string;
   failures: CompactFailure[];
+  /** The code was edited after this run, so it no longer describes what's in the editor. */
+  stale?: boolean;
 }
 
 export interface EditorSnapshot {
